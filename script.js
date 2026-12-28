@@ -5,15 +5,26 @@ const CANVAS_HEIGHT = 720;
 const canvas = document.getElementById("gameCanvas");
 const ctx = canvas.getContext("2d");
 
+// Level configuration (Level 1 = calm guided starter stage)
+const LEVELS = {
+  1: {
+    name: "Alpine Calibration",
+    windScale: 0.15,
+    holdRequired: 1.5, // seconds of steady alignment to complete
+    guideHint: "Aim the scope at the glowing SUMMIT beacon to align the laser.",
+  },
+};
+
 // Core game state
 const gameState = {
   width: CANVAS_WIDTH,
   height: CANVAS_HEIGHT,
   initialized: false,
   running: false,
-  mode: "title", // "title" | "playing"
+  mode: "title", // "title" | "playing" | "complete"
   level: 1,
   levelTimer: 0,
+  alignHold: 0,
   progress: 0,
   lastTime: 0,
   elapsedTime: 0,
@@ -144,10 +155,12 @@ function update(dt) {
   gameState.cableOffset = (gameState.cableOffset + dt * 58) % 28;
   gameState.sheaveAngle += dt * 3.2;
 
-  // Crosswind gusts, cable sway, and suspended mirror/target drift
-  WIND.strength =
+  // Crosswind gusts scaled by level (Level 1 stays calm)
+  const levelCfg = LEVELS[gameState.level] || LEVELS[1];
+  const rawWind =
     Math.sin(gameState.elapsedTime * 0.75) * 0.65 +
     Math.sin(gameState.elapsedTime * 1.9 + 1.2) * 0.35;
+  WIND.strength = rawWind * levelCfg.windScale;
   WIND.cableSway = WIND.strength * 14;
 
   for (const s of WIND_STREAKS) {
@@ -185,6 +198,17 @@ function update(dt) {
     LASER.aligned = trace.aligned;
     LASER.bounces = trace.bounces;
     LASER.isStraight = trace.aligned && trace.bounces === 0;
+
+    // Steady alignment fills Level 1 progress
+    const cfg = LEVELS[gameState.level] || LEVELS[1];
+    if (LASER.active && LASER.aligned) {
+      gameState.alignHold = Math.min(cfg.holdRequired, gameState.alignHold + dt);
+      if (gameState.alignHold >= cfg.holdRequired) {
+        gameState.mode = "complete";
+      }
+    } else {
+      gameState.alignHold = Math.max(0, gameState.alignHold - dt * 0.8);
+    }
   }
 
   // Move gondolas smoothly back and forth between BASE and SUMMIT
@@ -201,8 +225,9 @@ function update(dt) {
 
   // Update active level timer & HUD progress
   if (gameState.mode === "playing") {
+    const cfg = LEVELS[gameState.level] || LEVELS[1];
     gameState.levelTimer += dt;
-    gameState.progress = Math.round(GONDOLAS[0].progress * 100);
+    gameState.progress = Math.round((gameState.alignHold / cfg.holdRequired) * 100);
     updateHud();
   }
 }
@@ -235,6 +260,7 @@ function startGame() {
   gameState.mode = "playing";
   gameState.level = 1;
   gameState.levelTimer = 0;
+  gameState.alignHold = 0;
   gameState.progress = 0;
   LASER.active = true;
   LASER.aligned = false;
@@ -1138,6 +1164,65 @@ function drawAlignmentFeedback() {
   ctx.restore();
 }
 
+function drawLevelGuide() {
+  if (gameState.mode === "playing") {
+    const cfg = LEVELS[gameState.level] || LEVELS[1];
+    const hint = !LASER.active
+      ? "Step 1: Press Space to activate the laser beam."
+      : LASER.aligned
+      ? `Step 2: Hold steady! Locking alignment… ${Math.round((gameState.alignHold / cfg.holdRequired) * 100)}%`
+      : `Step 1: ${cfg.guideHint}`;
+
+    ctx.save();
+    ctx.font = "500 13px system-ui, -apple-system, sans-serif";
+    const w = ctx.measureText(hint).width + 28;
+    const x = gameState.width / 2 - w / 2;
+    const y = 118;
+
+    ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.45)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, 28, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#e0f2fe";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(hint, gameState.width / 2, y + 14);
+    ctx.restore();
+  } else if (gameState.mode === "complete") {
+    ctx.save();
+    const w = 420;
+    const h = 150;
+    const x = gameState.width / 2 - w / 2;
+    const y = gameState.height / 2 - h / 2;
+
+    ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
+    ctx.strokeStyle = "#4ade80";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#4ade80";
+    ctx.font = "700 26px system-ui, -apple-system, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("Level 1 Complete!", gameState.width / 2, y + 48);
+
+    ctx.fillStyle = "#e2e8f0";
+    ctx.font = "400 15px system-ui, -apple-system, sans-serif";
+    ctx.fillText(`Time: ${formatTime(gameState.levelTimer)} · Alignment Locked`, gameState.width / 2, y + 84);
+
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "500 13px system-ui, -apple-system, sans-serif";
+    ctx.fillText("Press R or click Restart to play again", gameState.width / 2, y + 118);
+    ctx.restore();
+  }
+}
+
 function drawTheodolite() {
   const { x, y, angle, barrelLength, rayLength } = THEODOLITE;
   const endX = x + Math.cos(angle) * rayLength;
@@ -1373,6 +1458,7 @@ function render() {
   drawCrosswind();
   drawTheodolite();
   drawAlignmentFeedback();
+  drawLevelGuide();
 }
 
 /**
