@@ -51,7 +51,15 @@ const THEODOLITE = {
   minAngle: -1.15,
   maxAngle: 0.45,
   barrelLength: 44,
-  rayLength: 1080,
+  rayLength: 1200,
+};
+
+// Laser viaduct beam state & target receiver on the SUMMIT side
+const LASER = {
+  active: false,
+  pulseOffset: 0,
+  aligned: false,
+  target: { x: 1070, y: 197, radius: 18 },
 };
 
 const pointer = {
@@ -117,6 +125,10 @@ function update(dt) {
     if (keys.aimUp) THEODOLITE.angle -= aimSpeed * dt;
     if (keys.aimDown) THEODOLITE.angle += aimSpeed * dt;
     THEODOLITE.angle = Math.max(THEODOLITE.minAngle, Math.min(THEODOLITE.maxAngle, THEODOLITE.angle));
+
+    // Animate laser beam energy pulses & check chasm target alignment
+    LASER.pulseOffset = (LASER.pulseOffset + dt * 160) % 48;
+    LASER.aligned = isLaserAlignedWithTarget();
   }
 
   // Move gondolas smoothly back and forth between BASE and SUMMIT
@@ -164,6 +176,8 @@ function startGame() {
   gameState.level = 1;
   gameState.levelTimer = 0;
   gameState.progress = 0;
+  LASER.active = true;
+  LASER.aligned = false;
   resetGondolas();
   updateHud();
 
@@ -693,16 +707,157 @@ function drawGondolas() {
   }
 }
 
+function getLaserOrigin() {
+  return {
+    x: THEODOLITE.x + Math.cos(THEODOLITE.angle) * (THEODOLITE.barrelLength + 4),
+    y: THEODOLITE.y + Math.sin(THEODOLITE.angle) * (THEODOLITE.barrelLength + 4),
+  };
+}
+
+function getLaserEndpoint() {
+  const origin = getLaserOrigin();
+  const dirX = Math.cos(THEODOLITE.angle);
+  const dirY = Math.sin(THEODOLITE.angle);
+
+  if (LASER.aligned) {
+    return { x: LASER.target.x, y: LASER.target.y, dist: Math.hypot(LASER.target.x - origin.x, LASER.target.y - origin.y) };
+  }
+
+  return {
+    x: origin.x + dirX * THEODOLITE.rayLength,
+    y: origin.y + dirY * THEODOLITE.rayLength,
+    dist: THEODOLITE.rayLength,
+  };
+}
+
+function isLaserAlignedWithTarget() {
+  if (!LASER.active) return false;
+  const origin = getLaserOrigin();
+  const dirX = Math.cos(THEODOLITE.angle);
+  const dirY = Math.sin(THEODOLITE.angle);
+
+  const toTargetX = LASER.target.x - origin.x;
+  const toTargetY = LASER.target.y - origin.y;
+  const proj = toTargetX * dirX + toTargetY * dirY;
+  if (proj <= 0) return false;
+
+  const perpDist = Math.abs(toTargetX * dirY - toTargetY * dirX);
+  return perpDist <= LASER.target.radius;
+}
+
+function drawLaserReceiver() {
+  const { x, y, radius } = LASER.target;
+  const hit = gameState.mode === "playing" && LASER.active && LASER.aligned;
+
+  ctx.save();
+  // Outer receiver halo
+  const glow = ctx.createRadialGradient(x, y, 4, x, y, radius * 2.2);
+  if (hit) {
+    glow.addColorStop(0, "rgba(74, 222, 128, 0.9)");
+    glow.addColorStop(1, "rgba(34, 197, 94, 0)");
+  } else {
+    glow.addColorStop(0, "rgba(56, 189, 248, 0.55)");
+    glow.addColorStop(1, "rgba(56, 189, 248, 0)");
+  }
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(x, y, radius * 2.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Receiver ring
+  ctx.strokeStyle = hit ? "#4ade80" : "#38bdf8";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Inner beacon dot
+  ctx.fillStyle = hit ? "#bbf7d0" : "#e0f2fe";
+  ctx.beginPath();
+  ctx.arc(x, y, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawLaserBeam() {
+  if (gameState.mode !== "playing" || !LASER.active) return;
+
+  const origin = getLaserOrigin();
+  const end = getLaserEndpoint();
+  const angle = THEODOLITE.angle;
+  const aligned = LASER.aligned;
+
+  ctx.save();
+  // Outer glow beam
+  ctx.strokeStyle = aligned ? "rgba(34, 197, 94, 0.35)" : "rgba(56, 189, 248, 0.32)";
+  ctx.lineWidth = aligned ? 12 : 9;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(origin.x, origin.y);
+  ctx.lineTo(end.x, end.y);
+  ctx.stroke();
+
+  // Bright core beam
+  ctx.strokeStyle = aligned ? "#4ade80" : "#38bdf8";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(origin.x, origin.y);
+  ctx.lineTo(end.x, end.y);
+  ctx.stroke();
+
+  ctx.strokeStyle = "#f8fafc";
+  ctx.lineWidth = 1.25;
+  ctx.beginPath();
+  ctx.moveTo(origin.x, origin.y);
+  ctx.lineTo(end.x, end.y);
+  ctx.stroke();
+
+  // Animated directional chevrons showing laser direction across the chasm
+  const step = 48;
+  ctx.strokeStyle = aligned ? "#dcfce7" : "#e0f2fe";
+  ctx.lineWidth = 2;
+  for (let d = LASER.pulseOffset; d < end.dist - 20; d += step) {
+    const cx = origin.x + Math.cos(angle) * d;
+    const cy = origin.y + Math.sin(angle) * d;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(angle);
+    ctx.beginPath();
+    ctx.moveTo(-6, -5);
+    ctx.lineTo(2, 0);
+    ctx.lineTo(-6, 5);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Impact flare at endpoint
+  const flare = ctx.createRadialGradient(end.x, end.y, 2, end.x, end.y, 22);
+  flare.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+  flare.addColorStop(0.4, aligned ? "rgba(74, 222, 128, 0.75)" : "rgba(56, 189, 248, 0.75)");
+  flare.addColorStop(1, "rgba(56, 189, 248, 0)");
+  ctx.fillStyle = flare;
+  ctx.beginPath();
+  ctx.arc(end.x, end.y, 22, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
 function drawTheodolite() {
   const { x, y, angle, barrelLength, rayLength } = THEODOLITE;
   const endX = x + Math.cos(angle) * rayLength;
   const endY = y + Math.sin(angle) * rayLength;
 
-  // Sight direction ray
+  // Laser receiver & active viaduct beam
+  drawLaserReceiver();
+  drawLaserBeam();
+
+  // Sight direction guide ray
   ctx.save();
-  ctx.strokeStyle = "rgba(250, 204, 21, 0.78)";
-  ctx.lineWidth = 2;
-  ctx.setLineDash([10, 8]);
+  ctx.strokeStyle = "rgba(250, 204, 21, 0.45)";
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([8, 8]);
   ctx.beginPath();
   ctx.moveTo(x + Math.cos(angle) * (barrelLength + 4), y + Math.sin(angle) * (barrelLength + 4));
   ctx.lineTo(endX, endY);
@@ -819,6 +974,11 @@ function handlePointerMove(event) {
   }
 }
 
+function handleCanvasClick() {
+  if (gameState.mode !== "playing") return;
+  LASER.active = !LASER.active;
+}
+
 function handleKeyDown(event) {
   if (event.key === "ArrowUp" || event.key === "w" || event.key === "W") {
     keys.aimUp = true;
@@ -826,6 +986,9 @@ function handleKeyDown(event) {
   } else if (event.key === "ArrowDown" || event.key === "s" || event.key === "S") {
     keys.aimDown = true;
     pointer.active = false;
+  } else if (event.code === "Space" && gameState.mode === "playing") {
+    event.preventDefault();
+    LASER.active = !LASER.active;
   }
 }
 
@@ -926,6 +1089,7 @@ function initGame() {
   ui.closeInstructionsBtn.addEventListener("click", closeInstructions);
 
   canvas.addEventListener("mousemove", handlePointerMove);
+  canvas.addEventListener("click", handleCanvasClick);
   window.addEventListener("keydown", handleKeyDown);
   window.addEventListener("keyup", handleKeyUp);
 
