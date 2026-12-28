@@ -5,13 +5,19 @@ const CANVAS_HEIGHT = 720;
 const canvas = document.getElementById("gameCanvas");
 const ctx = canvas.getContext("2d");
 
-// Level configuration (Level 1 = calm guided starter stage)
+// Level configuration (Level 1 = calm starter, Level 2 = stronger crosswind)
 const LEVELS = {
   1: {
     name: "Alpine Calibration",
     windScale: 0.15,
     holdRequired: 1.5, // seconds of steady alignment to complete
     guideHint: "Aim the scope at the glowing SUMMIT beacon to align the laser.",
+  },
+  2: {
+    name: "Crosswind Challenge",
+    windScale: 0.8,
+    holdRequired: 2.2,
+    guideHint: "Compensate for crosswind cable sway and hold alignment on the SUMMIT beacon.",
   },
 };
 
@@ -47,6 +53,11 @@ const ui = {
   instructionsBtn: document.getElementById("instructionsBtn"),
   closeInstructionsBtn: document.getElementById("closeInstructionsBtn"),
   controlsBar: document.getElementById("controlsBar"),
+  victoryScreen: document.getElementById("victoryScreen"),
+  victoryTitle: document.getElementById("victoryTitle"),
+  victoryStats: document.getElementById("victoryStats"),
+  nextLevelBtn: document.getElementById("nextLevelBtn"),
+  replayLevelBtn: document.getElementById("replayLevelBtn"),
 };
 
 // Gondola cabins moving along the catenary route (0 = BASE, 1 = SUMMIT)
@@ -199,12 +210,12 @@ function update(dt) {
     LASER.bounces = trace.bounces;
     LASER.isStraight = trace.aligned && trace.bounces === 0;
 
-    // Steady alignment fills Level 1 progress
+    // Steady alignment fills level progress and triggers victory
     const cfg = LEVELS[gameState.level] || LEVELS[1];
     if (LASER.active && LASER.aligned) {
       gameState.alignHold = Math.min(cfg.holdRequired, gameState.alignHold + dt);
       if (gameState.alignHold >= cfg.holdRequired) {
-        gameState.mode = "complete";
+        completeLevel();
       }
     } else {
       gameState.alignHold = Math.max(0, gameState.alignHold - dt * 0.8);
@@ -256,9 +267,10 @@ function rotateMirror(mirror) {
   mirror.targetAngle += Math.PI / 4; // +45 degrees per switch toggle
 }
 
-function startGame() {
+function startLevel(levelNumber) {
+  const level = LEVELS[levelNumber] ? levelNumber : 1;
   gameState.mode = "playing";
-  gameState.level = 1;
+  gameState.level = level;
   gameState.levelTimer = 0;
   gameState.alignHold = 0;
   gameState.progress = 0;
@@ -269,12 +281,40 @@ function startGame() {
 
   ui.titleScreen.classList.add("hidden");
   ui.instructionsScreen.classList.add("hidden");
+  ui.victoryScreen.classList.add("hidden");
   ui.hud.classList.remove("hidden");
   ui.controlsBar.classList.remove("hidden");
 }
 
+function startGame() {
+  startLevel(1);
+}
+
 function restartGame() {
-  startGame();
+  startLevel(gameState.level);
+}
+
+function nextLevel() {
+  startLevel(gameState.level + 1);
+}
+
+function completeLevel() {
+  gameState.mode = "complete";
+  gameState.progress = 100;
+  updateHud();
+
+  const pathLabel = LASER.isStraight
+    ? "Straight Path"
+    : `Reflected (${LASER.bounces} bounce${LASER.bounces === 1 ? "" : "s"})`;
+  ui.victoryTitle.textContent = `Level ${gameState.level} Complete!`;
+  ui.victoryStats.textContent = `Time: ${formatTime(gameState.levelTimer)} · ${pathLabel}`;
+
+  const hasNext = Boolean(LEVELS[gameState.level + 1]);
+  ui.nextLevelBtn.classList.toggle("hidden", !hasNext);
+  if (hasNext) {
+    ui.nextLevelBtn.textContent = `Proceed to Level ${gameState.level + 1}`;
+  }
+  ui.victoryScreen.classList.remove("hidden");
 }
 
 function showInstructions() {
@@ -1192,34 +1232,6 @@ function drawLevelGuide() {
     ctx.textBaseline = "middle";
     ctx.fillText(hint, gameState.width / 2, y + 14);
     ctx.restore();
-  } else if (gameState.mode === "complete") {
-    ctx.save();
-    const w = 420;
-    const h = 150;
-    const x = gameState.width / 2 - w / 2;
-    const y = gameState.height / 2 - h / 2;
-
-    ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
-    ctx.strokeStyle = "#4ade80";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, h, 14);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = "#4ade80";
-    ctx.font = "700 26px system-ui, -apple-system, sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText("Level 1 Complete!", gameState.width / 2, y + 48);
-
-    ctx.fillStyle = "#e2e8f0";
-    ctx.font = "400 15px system-ui, -apple-system, sans-serif";
-    ctx.fillText(`Time: ${formatTime(gameState.levelTimer)} · Alignment Locked`, gameState.width / 2, y + 84);
-
-    ctx.fillStyle = "#94a3b8";
-    ctx.font = "500 13px system-ui, -apple-system, sans-serif";
-    ctx.fillText("Press R or click Restart to play again", gameState.width / 2, y + 118);
-    ctx.restore();
   }
 }
 
@@ -1490,6 +1502,8 @@ function initGame() {
   ui.restartBtn.addEventListener("click", restartGame);
   ui.instructionsBtn.addEventListener("click", showInstructions);
   ui.closeInstructionsBtn.addEventListener("click", closeInstructions);
+  ui.nextLevelBtn.addEventListener("click", nextLevel);
+  ui.replayLevelBtn.addEventListener("click", restartGame);
 
   canvas.addEventListener("mousemove", handlePointerMove);
   canvas.addEventListener("click", handleCanvasClick);
