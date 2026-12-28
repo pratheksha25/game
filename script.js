@@ -68,7 +68,99 @@ const ui = {
   victoryStats: document.getElementById("victoryStats"),
   nextLevelBtn: document.getElementById("nextLevelBtn"),
   replayLevelBtn: document.getElementById("replayLevelBtn"),
+  soundBtn: document.getElementById("soundBtn"),
 };
+
+// Lightweight Web Audio API synthesizer (no external files required)
+const AUDIO = {
+  ctx: null,
+  muted: false,
+  droneOsc: null,
+  droneGain: null,
+};
+
+function ensureAudio() {
+  if (!AUDIO.ctx) {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    AUDIO.ctx = new AudioCtx();
+  }
+  if (AUDIO.ctx.state === "suspended") {
+    AUDIO.ctx.resume().catch(() => {});
+  }
+  return AUDIO.ctx;
+}
+
+function startAmbientDrone() {
+  const ctx = ensureAudio();
+  if (!ctx || AUDIO.droneOsc) return;
+
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = "sine";
+  osc.frequency.value = 110; // calm alpine hum
+  gain.gain.value = AUDIO.muted ? 0 : 0.025;
+
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start();
+
+  AUDIO.droneOsc = osc;
+  AUDIO.droneGain = gain;
+}
+
+function toggleSound() {
+  AUDIO.muted = !AUDIO.muted;
+  ui.soundBtn.textContent = AUDIO.muted ? "🔇 Muted" : "🔊 Sound";
+  if (AUDIO.droneGain && AUDIO.ctx) {
+    AUDIO.droneGain.gain.setTargetAtTime(AUDIO.muted ? 0 : 0.025, AUDIO.ctx.currentTime, 0.08);
+  }
+}
+
+function playTone(freq, duration, type = "sine", volume = 0.08, endFreq = null) {
+  if (AUDIO.muted) return;
+  const ctx = ensureAudio();
+  if (!ctx) return;
+
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, ctx.currentTime);
+  if (endFreq !== null) {
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), ctx.currentTime + duration);
+  }
+
+  gain.gain.setValueAtTime(volume, ctx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duration);
+
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start();
+  osc.stop(ctx.currentTime + duration);
+}
+
+function playMirrorClick() {
+  playTone(520, 0.09, "triangle", 0.07, 680);
+}
+
+function playLaserToggle(active) {
+  playTone(active ? 320 : 540, 0.12, "sine", 0.06, active ? 760 : 220);
+}
+
+function playTargetLock() {
+  playTone(660, 0.14, "sine", 0.08);
+  setTimeout(() => playTone(880, 0.22, "sine", 0.08), 90);
+}
+
+function playVictorySound() {
+  playTone(523.25, 0.18, "triangle", 0.09);
+  setTimeout(() => playTone(659.25, 0.18, "triangle", 0.09), 120);
+  setTimeout(() => playTone(783.99, 0.32, "triangle", 0.09), 240);
+}
+
+function playFailSound() {
+  playTone(260, 0.28, "sawtooth", 0.05, 160);
+}
 
 // Gondola cabins moving along the catenary route (0 = BASE, 1 = SUMMIT)
 const GONDOLAS = [
@@ -241,6 +333,7 @@ function update(dt) {
         t.hold = Math.min(cfg.holdRequired, t.hold + dt);
         if (t.hold >= cfg.holdRequired) {
           t.locked = true;
+          playTargetLock();
         }
       } else {
         t.hold = Math.max(0, t.hold - dt * 0.6);
@@ -311,9 +404,11 @@ function resetGondolas() {
 
 function rotateMirror(mirror) {
   mirror.targetAngle += Math.PI / 4; // +45 degrees per switch toggle
+  playMirrorClick();
 }
 
 function startLevel(levelNumber) {
+  startAmbientDrone();
   const level = LEVELS[levelNumber] ? levelNumber : 1;
   gameState.mode = "playing";
   gameState.level = level;
@@ -371,6 +466,7 @@ function completeLevel() {
     ui.nextLevelBtn.textContent = `Proceed to Level ${gameState.level + 1}`;
   }
   ui.victoryScreen.classList.remove("hidden");
+  playVictorySound();
 }
 
 function failLevel() {
@@ -382,6 +478,7 @@ function failLevel() {
   ui.victoryStats.textContent = "Targets were not locked in time. The crosswind closed the crossing.";
   ui.nextLevelBtn.classList.add("hidden");
   ui.victoryScreen.classList.remove("hidden");
+  playFailSound();
 }
 
 function showInstructions() {
@@ -1548,6 +1645,7 @@ function handleCanvasClick(event) {
   }
 
   LASER.active = !LASER.active;
+  playLaserToggle(LASER.active);
 }
 
 function handleKeyDown(event) {
@@ -1572,6 +1670,7 @@ function handleKeyDown(event) {
   } else if (event.code === "Space" && gameState.mode === "playing") {
     event.preventDefault();
     LASER.active = !LASER.active;
+    playLaserToggle(LASER.active);
   }
 }
 
@@ -1677,6 +1776,7 @@ function initGame() {
   ui.closeInstructionsBtn.addEventListener("click", closeInstructions);
   ui.nextLevelBtn.addEventListener("click", nextLevel);
   ui.replayLevelBtn.addEventListener("click", restartGame);
+  ui.soundBtn.addEventListener("click", toggleSound);
 
   canvas.addEventListener("mousemove", handlePointerMove);
   canvas.addEventListener("click", handleCanvasClick);
