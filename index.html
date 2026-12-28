@@ -8,7 +8,59 @@
 </head>
 <body>
   <main class="game-wrapper">
-    <canvas id="gameCanvas" aria-label="Mountain Aerial Tramway Game Canvas"></canvas>
+    <div class="game-stage">
+      <canvas id="gameCanvas" aria-label="Mountain Aerial Tramway Game Canvas"></canvas>
+
+      <!-- Active Gameplay HUD -->
+      <header id="gameHud" class="hud hidden" aria-live="polite">
+        <div class="hud-item">
+          <span class="hud-label">Level</span>
+          <span id="hudLevel" class="hud-value">1</span>
+        </div>
+        <div class="hud-item">
+          <span class="hud-label">Time</span>
+          <span id="hudTimer" class="hud-value">00:00</span>
+        </div>
+        <div class="hud-item hud-progress">
+          <div class="hud-progress-header">
+            <span class="hud-label">Progress</span>
+            <span id="hudProgressText" class="hud-value">0%</span>
+          </div>
+          <div class="progress-track">
+            <div id="hudProgressBar" class="progress-fill"></div>
+          </div>
+        </div>
+        <button id="restartBtn" class="btn btn-secondary btn-sm" type="button">Restart</button>
+      </header>
+
+      <!-- Title Screen Overlay -->
+      <section id="titleScreen" class="overlay">
+        <div class="overlay-card">
+          <p class="eyebrow">Level 1 · Alpine Crossing</p>
+          <h1>Mountain Aerial Tramway</h1>
+          <p class="subtitle">Navigate the high-altitude gondola line across the deep chasm.</p>
+          <div class="button-group">
+            <button id="startBtn" class="btn btn-primary" type="button">Start</button>
+            <button id="instructionsBtn" class="btn btn-secondary" type="button">Instructions</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Instructions Overlay -->
+      <section id="instructionsScreen" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="instructionsTitle">
+        <div class="overlay-card">
+          <h2 id="instructionsTitle">Instructions</h2>
+          <ul class="instructions-list">
+            <li>Watch the red and blue gondola cabins travel along the cable line between <strong>BASE</strong> and <strong>SUMMIT</strong>.</li>
+            <li>Track your current <strong>Level</strong>, elapsed <strong>Time</strong>, and crossing <strong>Progress</strong> in the top bar.</li>
+            <li>Use <strong>Restart</strong> at any time to reset the timer and gondola positions.</li>
+          </ul>
+          <div class="button-group">
+            <button id="closeInstructionsBtn" class="btn btn-primary" type="button">Back</button>
+          </div>
+        </div>
+      </section>
+    </div>
   </main>
   <script src="script.js"></script>
 </body>

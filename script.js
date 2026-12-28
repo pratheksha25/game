@@ -11,11 +11,30 @@ const gameState = {
   height: CANVAS_HEIGHT,
   initialized: false,
   running: false,
+  mode: "title", // "title" | "playing"
+  level: 1,
+  levelTimer: 0,
+  progress: 0,
   lastTime: 0,
   elapsedTime: 0,
   cableOffset: 0,
   sheaveAngle: 0,
   cableSpeed: 0.14, // progress per second along the full route (0..1)
+};
+
+// UI elements
+const ui = {
+  hud: document.getElementById("gameHud"),
+  level: document.getElementById("hudLevel"),
+  timer: document.getElementById("hudTimer"),
+  progressText: document.getElementById("hudProgressText"),
+  progressBar: document.getElementById("hudProgressBar"),
+  titleScreen: document.getElementById("titleScreen"),
+  instructionsScreen: document.getElementById("instructionsScreen"),
+  startBtn: document.getElementById("startBtn"),
+  restartBtn: document.getElementById("restartBtn"),
+  instructionsBtn: document.getElementById("instructionsBtn"),
+  closeInstructionsBtn: document.getElementById("closeInstructionsBtn"),
 };
 
 // Gondola cabins moving along the catenary route (0 = BASE, 1 = SUMMIT)
@@ -80,6 +99,62 @@ function update(dt) {
       g.progress = 0;
       g.direction = 1;
     }
+  }
+
+  // Update active level timer & HUD progress
+  if (gameState.mode === "playing") {
+    gameState.levelTimer += dt;
+    gameState.progress = Math.round(GONDOLAS[0].progress * 100);
+    updateHud();
+  }
+}
+
+function formatTime(totalSeconds) {
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = Math.floor(totalSeconds % 60);
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+function updateHud() {
+  ui.level.textContent = String(gameState.level);
+  ui.timer.textContent = formatTime(gameState.levelTimer);
+  ui.progressText.textContent = `${gameState.progress}%`;
+  ui.progressBar.style.width = `${gameState.progress}%`;
+}
+
+function resetGondolas() {
+  GONDOLAS[0].progress = 0;
+  GONDOLAS[0].direction = 1;
+  GONDOLAS[1].progress = 1;
+  GONDOLAS[1].direction = -1;
+}
+
+function startGame() {
+  gameState.mode = "playing";
+  gameState.level = 1;
+  gameState.levelTimer = 0;
+  gameState.progress = 0;
+  resetGondolas();
+  updateHud();
+
+  ui.titleScreen.classList.add("hidden");
+  ui.instructionsScreen.classList.add("hidden");
+  ui.hud.classList.remove("hidden");
+}
+
+function restartGame() {
+  startGame();
+}
+
+function showInstructions() {
+  ui.titleScreen.classList.add("hidden");
+  ui.instructionsScreen.classList.remove("hidden");
+}
+
+function closeInstructions() {
+  ui.instructionsScreen.classList.add("hidden");
+  if (gameState.mode === "title") {
+    ui.titleScreen.classList.remove("hidden");
   }
 }
 
@@ -670,7 +745,13 @@ function initGame() {
   gameState.running = true;
   gameState.lastTime = 0;
 
+  ui.startBtn.addEventListener("click", startGame);
+  ui.restartBtn.addEventListener("click", restartGame);
+  ui.instructionsBtn.addEventListener("click", showInstructions);
+  ui.closeInstructionsBtn.addEventListener("click", closeInstructions);
+
   window.addEventListener("resize", configureCanvas);
+  updateHud();
   requestAnimationFrame(gameLoop);
 }
 
