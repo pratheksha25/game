@@ -43,6 +43,28 @@ const GONDOLAS = [
   { progress: 0.72, direction: -1, color: "#0284c7", accent: "#e0f2fe", swayPhase: Math.PI },
 ];
 
+// Theodolite transit scope anchored on the BASE platform
+const THEODOLITE = {
+  x: 138,
+  y: 422,
+  angle: -0.32, // radians (negative = aiming upward/right)
+  minAngle: -1.15,
+  maxAngle: 0.45,
+  barrelLength: 44,
+  rayLength: 1080,
+};
+
+const pointer = {
+  x: 640,
+  y: 260,
+  active: false,
+};
+
+const keys = {
+  aimUp: false,
+  aimDown: false,
+};
+
 // Aerial tramway anchor points (left station -> mid tower -> right station)
 const TRAMWAY = {
   leftStation: { x: 0, y: 455, width: 210, height: 22 },
@@ -88,6 +110,14 @@ function update(dt) {
   // Animate haul cable & rotating sheaves
   gameState.cableOffset = (gameState.cableOffset + dt * 58) % 28;
   gameState.sheaveAngle += dt * 3.2;
+
+  // Keyboard fine-aiming for the theodolite
+  if (gameState.mode === "playing") {
+    const aimSpeed = 1.1; // rad/s
+    if (keys.aimUp) THEODOLITE.angle -= aimSpeed * dt;
+    if (keys.aimDown) THEODOLITE.angle += aimSpeed * dt;
+    THEODOLITE.angle = Math.max(THEODOLITE.minAngle, Math.min(THEODOLITE.maxAngle, THEODOLITE.angle));
+  }
 
   // Move gondolas smoothly back and forth between BASE and SUMMIT
   for (const g of GONDOLAS) {
@@ -663,6 +693,150 @@ function drawGondolas() {
   }
 }
 
+function drawTheodolite() {
+  const { x, y, angle, barrelLength, rayLength } = THEODOLITE;
+  const endX = x + Math.cos(angle) * rayLength;
+  const endY = y + Math.sin(angle) * rayLength;
+
+  // Sight direction ray
+  ctx.save();
+  ctx.strokeStyle = "rgba(250, 204, 21, 0.78)";
+  ctx.lineWidth = 2;
+  ctx.setLineDash([10, 8]);
+  ctx.beginPath();
+  ctx.moveTo(x + Math.cos(angle) * (barrelLength + 4), y + Math.sin(angle) * (barrelLength + 4));
+  ctx.lineTo(endX, endY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Target crosshair along pointer when actively aiming
+  if (gameState.mode === "playing") {
+    const aimDist = pointer.active
+      ? Math.min(Math.hypot(pointer.x - x, pointer.y - y), rayLength)
+      : 340;
+    const rx = x + Math.cos(angle) * aimDist;
+    const ry = y + Math.sin(angle) * aimDist;
+
+    ctx.strokeStyle = "rgba(250, 204, 21, 0.92)";
+    ctx.lineWidth = 1.75;
+    ctx.beginPath();
+    ctx.arc(rx, ry, 14, 0, Math.PI * 2);
+    ctx.moveTo(rx - 22, ry);
+    ctx.lineTo(rx - 6, ry);
+    ctx.moveTo(rx + 6, ry);
+    ctx.lineTo(rx + 22, ry);
+    ctx.moveTo(rx, ry - 22);
+    ctx.lineTo(rx, ry - 6);
+    ctx.moveTo(rx, ry + 6);
+    ctx.lineTo(rx, ry + 22);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Tripod legs anchored on the BASE platform deck
+  const deckY = TRAMWAY.leftStation.y - 6;
+  ctx.save();
+  ctx.strokeStyle = "#b45309";
+  ctx.lineWidth = 4;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(x, y + 6);
+  ctx.lineTo(x - 16, deckY);
+  ctx.moveTo(x, y + 6);
+  ctx.lineTo(x, deckY);
+  ctx.moveTo(x, y + 6);
+  ctx.lineTo(x + 16, deckY);
+  ctx.stroke();
+
+  // Leveling plate & fork mount
+  ctx.fillStyle = "#1e293b";
+  ctx.fillRect(x - 12, y + 3, 24, 6);
+  ctx.fillStyle = "#f59e0b";
+  ctx.beginPath();
+  ctx.arc(x, y, 10, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#0f172a";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Pivoting transit telescope barrel
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+
+  ctx.fillStyle = "#0f172a";
+  ctx.fillRect(-16, -6, barrelLength + 12, 12);
+  ctx.fillStyle = "#eab308";
+  ctx.fillRect(4, -5, barrelLength - 18, 10);
+
+  // Objective lens hood
+  ctx.fillStyle = "#334155";
+  ctx.fillRect(barrelLength - 6, -8, 10, 16);
+  ctx.fillStyle = "#7dd3fc";
+  ctx.fillRect(barrelLength + 2, -6, 3, 12);
+
+  // Eyepiece
+  ctx.fillStyle = "#475569";
+  ctx.fillRect(-20, -4, 6, 8);
+  ctx.restore();
+
+  // Elevation angle readout badge (positive = aiming upward)
+  const elevationDeg = (-angle * 180) / Math.PI;
+  const label = `${elevationDeg >= 0 ? "+" : ""}${elevationDeg.toFixed(1)}°`;
+
+  ctx.save();
+  ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
+  ctx.beginPath();
+  ctx.roundRect(x - 28, y - 40, 56, 20, 6);
+  ctx.fill();
+  ctx.fillStyle = "#facc15";
+  ctx.font = "600 12px system-ui, -apple-system, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(label, x, y - 30);
+  ctx.restore();
+}
+
+function getCanvasPoint(event) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: ((event.clientX - rect.left) / rect.width) * gameState.width,
+    y: ((event.clientY - rect.top) / rect.height) * gameState.height,
+  };
+}
+
+function handlePointerMove(event) {
+  if (gameState.mode !== "playing") return;
+  const pt = getCanvasPoint(event);
+  pointer.x = pt.x;
+  pointer.y = pt.y;
+  pointer.active = true;
+
+  const dx = pt.x - THEODOLITE.x;
+  const dy = pt.y - THEODOLITE.y;
+  if (dx > 12) {
+    const targetAngle = Math.atan2(dy, dx);
+    THEODOLITE.angle = Math.max(THEODOLITE.minAngle, Math.min(THEODOLITE.maxAngle, targetAngle));
+  }
+}
+
+function handleKeyDown(event) {
+  if (event.key === "ArrowUp" || event.key === "w" || event.key === "W") {
+    keys.aimUp = true;
+    pointer.active = false;
+  } else if (event.key === "ArrowDown" || event.key === "s" || event.key === "S") {
+    keys.aimDown = true;
+    pointer.active = false;
+  }
+}
+
+function handleKeyUp(event) {
+  if (event.key === "ArrowUp" || event.key === "w" || event.key === "W") {
+    keys.aimUp = false;
+  } else if (event.key === "ArrowDown" || event.key === "s" || event.key === "S") {
+    keys.aimDown = false;
+  }
+}
+
 /**
  * Render the current frame onto the canvas.
  */
@@ -713,11 +887,12 @@ function render() {
   drawDeepChasm();
   drawCliffTrees();
 
-  // 4. Platforms, cable structures, and gondola cabins
+  // 4. Platforms, cable structures, gondola cabins, and theodolite
   drawStationPlatform(TRAMWAY.leftStation, "BASE", false);
   drawStationPlatform(TRAMWAY.rightStation, "SUMMIT", true);
   drawCableStructures();
   drawGondolas();
+  drawTheodolite();
 }
 
 /**
@@ -749,6 +924,10 @@ function initGame() {
   ui.restartBtn.addEventListener("click", restartGame);
   ui.instructionsBtn.addEventListener("click", showInstructions);
   ui.closeInstructionsBtn.addEventListener("click", closeInstructions);
+
+  canvas.addEventListener("mousemove", handlePointerMove);
+  window.addEventListener("keydown", handleKeyDown);
+  window.addEventListener("keyup", handleKeyUp);
 
   window.addEventListener("resize", configureCanvas);
   updateHud();
