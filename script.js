@@ -59,8 +59,15 @@ const LASER = {
   active: false,
   pulseOffset: 0,
   aligned: false,
+  maxBounces: 4,
   target: { x: 1070, y: 197, radius: 18 },
 };
+
+// Rotating mirror panels suspended over the chasm (press 1/2 or click to toggle +45°)
+const MIRRORS = [
+  { id: 1, x: 520, y: 315, halfLength: 38, angle: -Math.PI / 4, targetAngle: -Math.PI / 4, hitFlash: 0 },
+  { id: 2, x: 785, y: 235, halfLength: 38, angle: Math.PI / 4, targetAngle: Math.PI / 4, hitFlash: 0 },
+];
 
 const pointer = {
   x: 640,
@@ -126,9 +133,18 @@ function update(dt) {
     if (keys.aimDown) THEODOLITE.angle += aimSpeed * dt;
     THEODOLITE.angle = Math.max(THEODOLITE.minAngle, Math.min(THEODOLITE.maxAngle, THEODOLITE.angle));
 
-    // Animate laser beam energy pulses & check chasm target alignment
+    // Smoothly interpolate mirror panel rotation toward target 45° step
+    for (const m of MIRRORS) {
+      const diff = m.targetAngle - m.angle;
+      m.angle += diff * Math.min(1, dt * 12);
+      if (Math.abs(diff) < 0.001) m.angle = m.targetAngle;
+      m.hitFlash = Math.max(0, m.hitFlash - dt * 4);
+    }
+
+    // Animate laser beam energy pulses & trace reflections
     LASER.pulseOffset = (LASER.pulseOffset + dt * 160) % 48;
-    LASER.aligned = isLaserAlignedWithTarget();
+    const trace = traceLaserPath();
+    LASER.aligned = trace.aligned;
   }
 
   // Move gondolas smoothly back and forth between BASE and SUMMIT
@@ -169,6 +185,10 @@ function resetGondolas() {
   GONDOLAS[0].direction = 1;
   GONDOLAS[1].progress = 1;
   GONDOLAS[1].direction = -1;
+}
+
+function rotateMirror(mirror) {
+  mirror.targetAngle += Math.PI / 4; // +45 degrees per switch toggle
 }
 
 function startGame() {
@@ -714,35 +734,177 @@ function getLaserOrigin() {
   };
 }
 
-function getLaserEndpoint() {
-  const origin = getLaserOrigin();
-  const dirX = Math.cos(THEODOLITE.angle);
-  const dirY = Math.sin(THEODOLITE.angle);
+function raySegmentIntersect(ox, oy, dx, dy, x1, y1, x2, y2) {
+  const sx = x2 - x1;
+  const sy = y2 - y1;
+  const denom = dx * sy - dy * sx;
+  if (Math.abs(denom) < 1e-6) return null;
 
-  if (LASER.aligned) {
-    return { x: LASER.target.x, y: LASER.target.y, dist: Math.hypot(LASER.target.x - origin.x, LASER.target.y - origin.y) };
+  const qpx = x1 - ox;
+  const qpy = y1 - oy;
+  const t = (qpx * sy - qpy * sx) / denom;
+  const u = (qpx * dy - qpy * dx) / denom;
+  if (t > 2 && u >= 0 && u <= 1) {
+    return { t, x: ox + dx * t, y: oy + dy * t };
   }
-
-  return {
-    x: origin.x + dirX * THEODOLITE.rayLength,
-    y: origin.y + dirY * THEODOLITE.rayLength,
-    dist: THEODOLITE.rayLength,
-  };
+  return null;
 }
 
-function isLaserAlignedWithTarget() {
-  if (!LASER.active) return false;
-  const origin = getLaserOrigin();
-  const dirX = Math.cos(THEODOLITE.angle);
-  const dirY = Math.sin(THEODOLITE.angle);
+function rayCircleIntersect(ox, oy, dx, dy, cx, cy, r) {
+  const fx = ox - cx;
+  const fy = oy - cy;
+  const b = 2 * (fx * dx + fy * dy);
+  const c = fx * fx + fy * fy - r * r;
+  let disc = b * b - 4 * c;
+  if (disc < 0) return null;
+  disc = Math.sqrt(disc);
+  const t = (-b - disc) / 2;
+  if (t > 2) {
+    return { t, x: ox + dx * t, y: oy + dy * t };
+  }
+  return null;
+}
 
-  const toTargetX = LASER.target.x - origin.x;
-  const toTargetY = LASER.target.y - origin.y;
-  const proj = toTargetX * dirX + toTargetY * dirY;
-  if (proj <= 0) return false;
+function traceLaserPath() {
+  const segments = [];
+  if (!LASER.active) return { segments, aligned: false };
 
-  const perpDist = Math.abs(toTargetX * dirY - toTargetY * dirX);
-  return perpDist <= LASER.target.radius;
+  let origin = getLaserOrigin();
+  let dirX = Math.cos(THEODOLITE.angle);
+  let dirY = Math.sin(THEODOLITE.angle);
+  let aligned = false;
+  let lastMirrorId = null;
+
+  for (let bounce = 0; bounce <= LASER.maxBounces; bounce++) {
+    let closest = null;
+
+    // Check target receiver beacon
+    const targetHit = rayCircleIntersect(
+      origin.x,
+      origin.y,
+      dirX,
+      dirY,
+      LASER.target.x,
+      LASER.target.y,
+      LASER.target.radius
+    );
+    if (targetHit) {
+      closest = { type: "target", ...targetHit };
+    }
+
+    // Check mirror panels
+    for (const m of MIRRORS) {
+      if (m.id === lastMirrorId) continue;
+      const mx = Math.cos(m.angle) * m.halfLength;
+      const my = Math.sin(m.angle) * m.halfLength;
+      const hit = raySegmentIntersect(
+        origin.x,
+        origin.y,
+        dirX,
+        dirY,
+        m.x - mx,
+        m.y - my,
+        m.x + mx,
+        m.y + my
+      );
+      if (hit && (!closest || hit.t < closest.t)) {
+        closest = { type: "mirror", mirror: m, ...hit };
+      }
+    }
+
+    if (!closest) {
+      const endX = origin.x + dirX * THEODOLITE.rayLength;
+      const endY = origin.y + dirY * THEODOLITE.rayLength;
+      segments.push({ x1: origin.x, y1: origin.y, x2: endX, y2: endY, dist: THEODOLITE.rayLength, angle: Math.atan2(dirY, dirX) });
+      break;
+    }
+
+    segments.push({
+      x1: origin.x,
+      y1: origin.y,
+      x2: closest.x,
+      y2: closest.y,
+      dist: closest.t,
+      angle: Math.atan2(dirY, dirX),
+    });
+
+    if (closest.type === "target") {
+      aligned = true;
+      break;
+    }
+
+    // Specular reflection off the mirror normal
+    const m = closest.mirror;
+    m.hitFlash = 1;
+    let nx = -Math.sin(m.angle);
+    let ny = Math.cos(m.angle);
+    if (dirX * nx + dirY * ny > 0) {
+      nx = -nx;
+      ny = -ny;
+    }
+    const dot = dirX * nx + dirY * ny;
+    dirX = dirX - 2 * dot * nx;
+    dirY = dirY - 2 * dot * ny;
+    origin = { x: closest.x, y: closest.y };
+    lastMirrorId = m.id;
+  }
+
+  return { segments, aligned };
+}
+
+function drawMirrors() {
+  for (const m of MIRRORS) {
+    ctx.save();
+    ctx.translate(m.x, m.y);
+
+    // Subtle switch ring
+    ctx.strokeStyle = m.hitFlash > 0.1 ? "rgba(74, 222, 128, 0.7)" : "rgba(148, 163, 184, 0.35)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, m.halfLength + 6, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Rotated mirror panel
+    ctx.save();
+    ctx.rotate(m.angle);
+
+    // Steel backing
+    ctx.fillStyle = "#1e293b";
+    ctx.strokeStyle = "#0f172a";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(-m.halfLength, -6, m.halfLength * 2, 12, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // Reflective glass face
+    ctx.fillStyle = m.hitFlash > 0.1 ? "#bbf7d0" : "#e0f2fe";
+    ctx.fillRect(-m.halfLength + 4, -3, m.halfLength * 2 - 8, 6);
+    ctx.restore();
+
+    // Pivot hub
+    ctx.fillStyle = "#f59e0b";
+    ctx.beginPath();
+    ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#0f172a";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Switch key & angle badge
+    const deg = (((m.angle * 180) / Math.PI) % 360 + 360) % 360;
+    ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
+    ctx.beginPath();
+    ctx.roundRect(-28, m.halfLength + 10, 56, 18, 5);
+    ctx.fill();
+    ctx.fillStyle = "#e2e8f0";
+    ctx.font = "600 10px system-ui, -apple-system, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(`[${m.id}] ${Math.round(deg)}°`, 0, m.halfLength + 19);
+
+    ctx.restore();
+  }
 }
 
 function drawLaserReceiver() {
@@ -782,63 +944,64 @@ function drawLaserReceiver() {
 function drawLaserBeam() {
   if (gameState.mode !== "playing" || !LASER.active) return;
 
-  const origin = getLaserOrigin();
-  const end = getLaserEndpoint();
-  const angle = THEODOLITE.angle;
-  const aligned = LASER.aligned;
+  const { segments, aligned } = traceLaserPath();
+  if (segments.length === 0) return;
 
   ctx.save();
-  // Outer glow beam
-  ctx.strokeStyle = aligned ? "rgba(34, 197, 94, 0.35)" : "rgba(56, 189, 248, 0.32)";
-  ctx.lineWidth = aligned ? 12 : 9;
-  ctx.lineCap = "round";
-  ctx.beginPath();
-  ctx.moveTo(origin.x, origin.y);
-  ctx.lineTo(end.x, end.y);
-  ctx.stroke();
-
-  // Bright core beam
-  ctx.strokeStyle = aligned ? "#4ade80" : "#38bdf8";
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(origin.x, origin.y);
-  ctx.lineTo(end.x, end.y);
-  ctx.stroke();
-
-  ctx.strokeStyle = "#f8fafc";
-  ctx.lineWidth = 1.25;
-  ctx.beginPath();
-  ctx.moveTo(origin.x, origin.y);
-  ctx.lineTo(end.x, end.y);
-  ctx.stroke();
-
-  // Animated directional chevrons showing laser direction across the chasm
-  const step = 48;
-  ctx.strokeStyle = aligned ? "#dcfce7" : "#e0f2fe";
-  ctx.lineWidth = 2;
-  for (let d = LASER.pulseOffset; d < end.dist - 20; d += step) {
-    const cx = origin.x + Math.cos(angle) * d;
-    const cy = origin.y + Math.sin(angle) * d;
-
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(angle);
+  for (const seg of segments) {
+    // Outer glow beam
+    ctx.strokeStyle = aligned ? "rgba(34, 197, 94, 0.35)" : "rgba(56, 189, 248, 0.32)";
+    ctx.lineWidth = aligned ? 12 : 9;
+    ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.moveTo(-6, -5);
-    ctx.lineTo(2, 0);
-    ctx.lineTo(-6, 5);
+    ctx.moveTo(seg.x1, seg.y1);
+    ctx.lineTo(seg.x2, seg.y2);
     ctx.stroke();
-    ctx.restore();
+
+    // Bright core beam
+    ctx.strokeStyle = aligned ? "#4ade80" : "#38bdf8";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(seg.x1, seg.y1);
+    ctx.lineTo(seg.x2, seg.y2);
+    ctx.stroke();
+
+    ctx.strokeStyle = "#f8fafc";
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(seg.x1, seg.y1);
+    ctx.lineTo(seg.x2, seg.y2);
+    ctx.stroke();
+
+    // Animated directional chevrons showing laser direction along each segment
+    const step = 48;
+    ctx.strokeStyle = aligned ? "#dcfce7" : "#e0f2fe";
+    ctx.lineWidth = 2;
+    for (let d = LASER.pulseOffset % step; d < seg.dist - 16; d += step) {
+      const cx = seg.x1 + Math.cos(seg.angle) * d;
+      const cy = seg.y1 + Math.sin(seg.angle) * d;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(seg.angle);
+      ctx.beginPath();
+      ctx.moveTo(-6, -5);
+      ctx.lineTo(2, 0);
+      ctx.lineTo(-6, 5);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
-  // Impact flare at endpoint
-  const flare = ctx.createRadialGradient(end.x, end.y, 2, end.x, end.y, 22);
+  // Impact flare at final endpoint
+  const last = segments[segments.length - 1];
+  const flare = ctx.createRadialGradient(last.x2, last.y2, 2, last.x2, last.y2, 22);
   flare.addColorStop(0, "rgba(255, 255, 255, 0.95)");
   flare.addColorStop(0.4, aligned ? "rgba(74, 222, 128, 0.75)" : "rgba(56, 189, 248, 0.75)");
   flare.addColorStop(1, "rgba(56, 189, 248, 0)");
   ctx.fillStyle = flare;
   ctx.beginPath();
-  ctx.arc(end.x, end.y, 22, 0, Math.PI * 2);
+  ctx.arc(last.x2, last.y2, 22, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.restore();
@@ -849,7 +1012,8 @@ function drawTheodolite() {
   const endX = x + Math.cos(angle) * rayLength;
   const endY = y + Math.sin(angle) * rayLength;
 
-  // Laser receiver & active viaduct beam
+  // Laser receiver, rotating mirror panels, and active viaduct beam
+  drawMirrors();
   drawLaserReceiver();
   drawLaserBeam();
 
@@ -974,8 +1138,18 @@ function handlePointerMove(event) {
   }
 }
 
-function handleCanvasClick() {
+function handleCanvasClick(event) {
   if (gameState.mode !== "playing") return;
+  const pt = getCanvasPoint(event);
+
+  // Clicking a mirror panel toggles its 45° switch
+  for (const m of MIRRORS) {
+    if (Math.hypot(pt.x - m.x, pt.y - m.y) <= m.halfLength + 12) {
+      rotateMirror(m);
+      return;
+    }
+  }
+
   LASER.active = !LASER.active;
 }
 
@@ -986,6 +1160,10 @@ function handleKeyDown(event) {
   } else if (event.key === "ArrowDown" || event.key === "s" || event.key === "S") {
     keys.aimDown = true;
     pointer.active = false;
+  } else if (event.key === "1" && gameState.mode === "playing") {
+    rotateMirror(MIRRORS[0]);
+  } else if (event.key === "2" && gameState.mode === "playing") {
+    rotateMirror(MIRRORS[1]);
   } else if (event.code === "Space" && gameState.mode === "playing") {
     event.preventDefault();
     LASER.active = !LASER.active;
