@@ -92,7 +92,7 @@ const LASER = {
   aligned: false,
   bounces: 0,
   isStraight: false,
-  maxBounces: 4,
+  maxBounces: 6,
   target: { x: 1070, y: 197, radius: 18 },
 };
 
@@ -110,11 +110,18 @@ const WIND_STREAKS = Array.from({ length: 18 }, (_, i) => ({
   speed: 140 + (i % 5) * 45,
 }));
 
-// Rotating mirror panels suspended over the chasm (press 1/2 or click to toggle +45°)
+// Rotating mirror panels suspended over the chasm (1-4 or click to toggle +45°)
+// Level 1 shows mirrors 1-2; Level 2 unlocks all 4 for multi-bounce paths.
 const MIRRORS = [
-  { id: 1, x: 520, y: 315, baseY: 315, halfLength: 38, angle: -Math.PI / 4, targetAngle: -Math.PI / 4, hitFlash: 0 },
-  { id: 2, x: 785, y: 235, baseY: 235, halfLength: 38, angle: Math.PI / 4, targetAngle: Math.PI / 4, hitFlash: 0 },
+  { id: 1, x: 520, y: 315, baseY: 315, halfLength: 38, angle: -Math.PI / 4, targetAngle: -Math.PI / 4, hitFlash: 0, levelMin: 1 },
+  { id: 2, x: 785, y: 235, baseY: 235, halfLength: 38, angle: Math.PI / 4, targetAngle: Math.PI / 4, hitFlash: 0, levelMin: 1 },
+  { id: 3, x: 640, y: 175, baseY: 175, halfLength: 36, angle: 0, targetAngle: 0, hitFlash: 0, levelMin: 2 },
+  { id: 4, x: 855, y: 355, baseY: 355, halfLength: 36, angle: -Math.PI / 4, targetAngle: -Math.PI / 4, hitFlash: 0, levelMin: 2 },
 ];
+
+function getActiveMirrors() {
+  return MIRRORS.filter((m) => gameState.level >= m.levelMin);
+}
 
 const pointer = {
   x: 640,
@@ -979,8 +986,8 @@ function traceLaserPath() {
       }
     }
 
-    // Check mirror panels
-    for (const m of MIRRORS) {
+    // Check active mirror panels
+    for (const m of getActiveMirrors()) {
       if (m.id === lastMirrorId) continue;
       const mx = Math.cos(m.angle) * m.halfLength;
       const my = Math.sin(m.angle) * m.halfLength;
@@ -1041,7 +1048,7 @@ function traceLaserPath() {
 }
 
 function drawMirrors() {
-  for (const m of MIRRORS) {
+  for (const m of getActiveMirrors()) {
     ctx.save();
     ctx.translate(m.x, m.y);
 
@@ -1450,8 +1457,8 @@ function handleCanvasClick(event) {
   if (gameState.mode !== "playing") return;
   const pt = getCanvasPoint(event);
 
-  // Clicking a mirror panel toggles its 45° switch
-  for (const m of MIRRORS) {
+  // Clicking an active mirror panel toggles its 45° switch
+  for (const m of getActiveMirrors()) {
     if (Math.hypot(pt.x - m.x, pt.y - m.y) <= m.halfLength + 12) {
       rotateMirror(m);
       return;
@@ -1474,6 +1481,10 @@ function handleKeyDown(event) {
     rotateMirror(MIRRORS[0]);
   } else if (event.key === "2" && gameState.mode === "playing") {
     rotateMirror(MIRRORS[1]);
+  } else if (event.key === "3" && gameState.mode === "playing" && gameState.level >= 2) {
+    rotateMirror(MIRRORS[2]);
+  } else if (event.key === "4" && gameState.mode === "playing" && gameState.level >= 2) {
+    rotateMirror(MIRRORS[3]);
   } else if ((event.key === "r" || event.key === "R") && gameState.mode === "playing") {
     restartGame();
   } else if (event.code === "Space" && gameState.mode === "playing") {
