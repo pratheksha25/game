@@ -63,6 +63,7 @@ const ui = {
   closeInstructionsBtn: document.getElementById("closeInstructionsBtn"),
   controlsBar: document.getElementById("controlsBar"),
   victoryScreen: document.getElementById("victoryScreen"),
+  victoryEyebrow: document.getElementById("victoryEyebrow"),
   victoryTitle: document.getElementById("victoryTitle"),
   victoryStats: document.getElementById("victoryStats"),
   nextLevelBtn: document.getElementById("nextLevelBtn"),
@@ -347,11 +348,20 @@ function completeLevel() {
   gameState.progress = 100;
   updateHud();
 
-  const pathLabel = LASER.isStraight
+  const cfg = LEVELS[gameState.level] || LEVELS[1];
+  const pathLabel = cfg.dualTarget
+    ? "Both Targets A & B Locked"
+    : LASER.isStraight
     ? "Straight Path"
     : `Reflected (${LASER.bounces} bounce${LASER.bounces === 1 ? "" : "s"})`;
+  const timeText = cfg.timeLimit
+    ? `Remaining: ${formatTime(Math.max(0, cfg.timeLimit - gameState.levelTimer))}`
+    : `Time: ${formatTime(gameState.levelTimer)}`;
+
+  ui.victoryEyebrow.textContent = "Alignment Locked";
+  ui.victoryEyebrow.style.color = "#4ade80";
   ui.victoryTitle.textContent = `Level ${gameState.level} Complete!`;
-  ui.victoryStats.textContent = `Time: ${formatTime(gameState.levelTimer)} · ${pathLabel}`;
+  ui.victoryStats.textContent = `${timeText} · ${pathLabel}`;
 
   const hasNext = Boolean(LEVELS[gameState.level + 1]);
   ui.nextLevelBtn.classList.toggle("hidden", !hasNext);
@@ -364,8 +374,10 @@ function completeLevel() {
 function failLevel() {
   gameState.mode = "complete";
   updateHud();
+  ui.victoryEyebrow.textContent = "Mission Failed";
+  ui.victoryEyebrow.style.color = "#f87171";
   ui.victoryTitle.textContent = `Time Up — Level ${gameState.level}`;
-  ui.victoryStats.textContent = "The crosswind storm closed the crossing. Try again!";
+  ui.victoryStats.textContent = "Targets were not locked in time. The crosswind closed the crossing.";
   ui.nextLevelBtn.classList.add("hidden");
   ui.victoryScreen.classList.remove("hidden");
 }
