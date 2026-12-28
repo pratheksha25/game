@@ -92,6 +92,7 @@ const LASER = {
   active: false,
   pulseOffset: 0,
   aligned: false,
+  blockedBy: null, // null | "gondola" | "tower"
   bounces: 0,
   isStraight: false,
   maxBounces: 6,
@@ -226,6 +227,7 @@ function update(dt) {
     LASER.pulseOffset = (LASER.pulseOffset + dt * 160) % 48;
     const trace = traceLaserPath();
     LASER.aligned = trace.aligned;
+    LASER.blockedBy = trace.blockedBy;
     LASER.bounces = trace.bounces;
     LASER.isStraight = trace.aligned && trace.bounces === 0;
 
@@ -998,15 +1000,25 @@ function rayCircleIntersect(ox, oy, dx, dy, cx, cy, r) {
   return null;
 }
 
+function getGondolaHitbox(gondola) {
+  const pos = getTrackPoint(gondola.progress);
+  return {
+    cx: pos.x,
+    cy: pos.y + 51,
+    r: 25,
+  };
+}
+
 function traceLaserPath() {
   const segments = [];
-  if (!LASER.active) return { segments, aligned: false };
+  if (!LASER.active) return { segments, aligned: false, hitTargetId: null, blockedBy: null, bounces: 0 };
 
   let origin = getLaserOrigin();
   let dirX = Math.cos(THEODOLITE.angle);
   let dirY = Math.sin(THEODOLITE.angle);
   let aligned = false;
   let hitTargetId = null;
+  let blockedBy = null;
   let lastMirrorId = null;
   const activeTargets = getActiveTargets();
 
@@ -1027,6 +1039,22 @@ function traceLaserPath() {
       if (targetHit && (!closest || targetHit.t < closest.t)) {
         closest = { type: "target", targetId: target.id, ...targetHit };
       }
+    }
+
+    // Check moving gondola cabin sprites (blocks invalid target connections)
+    for (const g of GONDOLAS) {
+      const box = getGondolaHitbox(g);
+      const hit = rayCircleIntersect(origin.x, origin.y, dirX, dirY, box.cx, box.cy, box.r);
+      if (hit && (!closest || hit.t < closest.t)) {
+        closest = { type: "blocker", blocker: "gondola", ...hit };
+      }
+    }
+
+    // Check mid-tower mast collision segment
+    const mt = TRAMWAY.midTower;
+    const towerHit = raySegmentIntersect(origin.x, origin.y, dirX, dirY, mt.x, mt.topY + 12, mt.x, mt.baseY);
+    if (towerHit && (!closest || towerHit.t < closest.t)) {
+      closest = { type: "blocker", blocker: "tower", ...towerHit };
     }
 
     // Check active mirror panels
@@ -1071,6 +1099,11 @@ function traceLaserPath() {
       break;
     }
 
+    if (closest.type === "blocker") {
+      blockedBy = closest.blocker;
+      break;
+    }
+
     // Specular reflection off the mirror normal
     const m = closest.mirror;
     m.hitFlash = 1;
@@ -1087,7 +1120,7 @@ function traceLaserPath() {
     lastMirrorId = m.id;
   }
 
-  return { segments, aligned, hitTargetId, bounces: Math.max(0, segments.length - 1) };
+  return { segments, aligned, hitTargetId, blockedBy, bounces: Math.max(0, segments.length - 1) };
 }
 
 function drawMirrors() {
@@ -1303,6 +1336,12 @@ function drawAlignmentFeedback() {
     bg = "rgba(20, 83, 45, 0.84)";
     border = "#86efac";
     color = "#dcfce7";
+  } else if (LASER.active && LASER.blockedBy) {
+    const label = LASER.blockedBy === "gondola" ? "Gondola Cabin" : "Mid-Tower";
+    text = `✕ Beam Blocked by ${label} — Wait or Re-aim`;
+    bg = "rgba(120, 53, 15, 0.88)";
+    border = "#fbbf24";
+    color = "#fef3c7";
   } else if (LASER.active) {
     text = "✕ Not Aligned — Target Missed";
     bg = "rgba(127, 29, 29, 0.82)";
