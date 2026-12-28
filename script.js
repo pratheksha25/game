@@ -60,6 +60,8 @@ const LASER = {
   active: false,
   pulseOffset: 0,
   aligned: false,
+  bounces: 0,
+  isStraight: false,
   maxBounces: 4,
   target: { x: 1070, y: 197, radius: 18 },
 };
@@ -147,6 +149,8 @@ function update(dt) {
     LASER.pulseOffset = (LASER.pulseOffset + dt * 160) % 48;
     const trace = traceLaserPath();
     LASER.aligned = trace.aligned;
+    LASER.bounces = trace.bounces;
+    LASER.isStraight = trace.aligned && trace.bounces === 0;
   }
 
   // Move gondolas smoothly back and forth between BASE and SUMMIT
@@ -852,7 +856,7 @@ function traceLaserPath() {
     lastMirrorId = m.id;
   }
 
-  return { segments, aligned };
+  return { segments, aligned, bounces: Math.max(0, segments.length - 1) };
 }
 
 function drawMirrors() {
@@ -1007,6 +1011,55 @@ function drawLaserBeam() {
   ctx.arc(last.x2, last.y2, 22, 0, Math.PI * 2);
   ctx.fill();
 
+  ctx.restore();
+}
+
+function drawAlignmentFeedback() {
+  if (gameState.mode !== "playing") return;
+
+  let text = "Laser Off — Press Space to Fire";
+  let bg = "rgba(15, 23, 42, 0.78)";
+  let border = "rgba(148, 163, 184, 0.45)";
+  let color = "#cbd5e1";
+
+  if (LASER.active && LASER.aligned && LASER.isStraight) {
+    text = "✓ Alignment Successful — Straight Path";
+    bg = "rgba(20, 83, 45, 0.88)";
+    border = "#4ade80";
+    color = "#dcfce7";
+  } else if (LASER.active && LASER.aligned) {
+    text = `✓ Alignment Successful — Reflected (${LASER.bounces} bounce${LASER.bounces === 1 ? "" : "s"})`;
+    bg = "rgba(20, 83, 45, 0.84)";
+    border = "#86efac";
+    color = "#dcfce7";
+  } else if (LASER.active) {
+    text = "✕ Not Aligned — Target Missed";
+    bg = "rgba(127, 29, 29, 0.82)";
+    border = "#f87171";
+    color = "#fee2e2";
+  }
+
+  ctx.save();
+  ctx.font = "600 13px system-ui, -apple-system, sans-serif";
+  const textW = ctx.measureText(text).width;
+  const padX = 14;
+  const boxW = textW + padX * 2;
+  const boxH = 30;
+  const bx = gameState.width / 2 - boxW / 2;
+  const by = 78;
+
+  ctx.fillStyle = bg;
+  ctx.strokeStyle = border;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(bx, by, boxW, boxH, 999);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = color;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, gameState.width / 2, by + boxH / 2);
   ctx.restore();
 }
 
@@ -1243,6 +1296,7 @@ function render() {
   drawCableStructures();
   drawGondolas();
   drawTheodolite();
+  drawAlignmentFeedback();
 }
 
 /**
