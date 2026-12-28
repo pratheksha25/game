@@ -5,21 +5,29 @@ const CANVAS_HEIGHT = 720;
 const canvas = document.getElementById("gameCanvas");
 const ctx = canvas.getContext("2d");
 
-// Level configuration (Level 1 = calm starter, Level 2 = stronger crosswind)
+// Level configuration (Level 1 = single target, Level 2 = dual-target split-lane)
 const LEVELS = {
   1: {
     name: "Alpine Calibration",
     windScale: 0.15,
     holdRequired: 1.5, // seconds of steady alignment to complete
+    dualTarget: false,
     guideHint: "Aim the scope at the glowing SUMMIT beacon to align the laser.",
   },
   2: {
     name: "Crosswind Challenge",
     windScale: 0.8,
-    holdRequired: 2.2,
-    guideHint: "Compensate for crosswind cable sway and hold alignment on the SUMMIT beacon.",
+    holdRequired: 1.4, // per target
+    dualTarget: true,
+    guideHint: "Split-lane active: align and lock both target A (upper) and target B (lower).",
   },
 };
+
+// Laser targets (Level 1 uses A only; Level 2 requires both A and B)
+const TARGETS = [
+  { id: "A", x: 1070, baseY: 197, y: 197, radius: 18, hold: 0, locked: false },
+  { id: "B", x: 1070, baseY: 315, y: 315, radius: 18, hold: 0, locked: false },
+];
 
 // Core game state
 const gameState = {
@@ -181,8 +189,10 @@ function update(dt) {
     if (s.x < -80) s.x = gameState.width + 80;
   }
 
-  // Adjust laser receiver & suspended mirrors slightly with cable sway
-  LASER.target.y = WIND.baseTargetY + WIND.cableSway * 0.55;
+  // Adjust laser receivers & suspended mirrors slightly with cable sway
+  TARGETS[0].y = TARGETS[0].baseY + WIND.cableSway * 0.55;
+  TARGETS[1].y = TARGETS[1].baseY - WIND.cableSway * 0.45;
+  LASER.target.y = TARGETS[0].y;
   for (let i = 0; i < MIRRORS.length; i++) {
     const m = MIRRORS[i];
     m.y = m.baseY + WIND.cableSway * (i === 0 ? 0.6 : -0.45);
@@ -210,15 +220,29 @@ function update(dt) {
     LASER.bounces = trace.bounces;
     LASER.isStraight = trace.aligned && trace.bounces === 0;
 
-    // Steady alignment fills level progress and triggers victory
+    // Steady alignment locks each active target and fills level progress
     const cfg = LEVELS[gameState.level] || LEVELS[1];
-    if (LASER.active && LASER.aligned) {
-      gameState.alignHold = Math.min(cfg.holdRequired, gameState.alignHold + dt);
-      if (gameState.alignHold >= cfg.holdRequired) {
-        completeLevel();
+    const activeTargets = getActiveTargets();
+
+    for (const t of activeTargets) {
+      if (t.locked) continue;
+      if (LASER.active && trace.hitTargetId === t.id) {
+        t.hold = Math.min(cfg.holdRequired, t.hold + dt);
+        if (t.hold >= cfg.holdRequired) {
+          t.locked = true;
+        }
+      } else {
+        t.hold = Math.max(0, t.hold - dt * 0.6);
       }
-    } else {
-      gameState.alignHold = Math.max(0, gameState.alignHold - dt * 0.8);
+    }
+
+    const totalHold = activeTargets.reduce((sum, t) => sum + (t.locked ? cfg.holdRequired : t.hold), 0);
+    const totalReq = activeTargets.length * cfg.holdRequired;
+    gameState.alignHold = totalHold;
+    gameState.progress = Math.round((totalHold / totalReq) * 100);
+
+    if (activeTargets.every((t) => t.locked)) {
+      completeLevel();
     }
   }
 
@@ -236,9 +260,7 @@ function update(dt) {
 
   // Update active level timer & HUD progress
   if (gameState.mode === "playing") {
-    const cfg = LEVELS[gameState.level] || LEVELS[1];
     gameState.levelTimer += dt;
-    gameState.progress = Math.round((gameState.alignHold / cfg.holdRequired) * 100);
     updateHud();
   }
 }
@@ -276,6 +298,7 @@ function startLevel(levelNumber) {
   gameState.progress = 0;
   LASER.active = true;
   LASER.aligned = false;
+  resetTargets();
   resetGondolas();
   updateHud();
 
@@ -875,6 +898,18 @@ function drawGondolas() {
   }
 }
 
+function getActiveTargets() {
+  const cfg = LEVELS[gameState.level] || LEVELS[1];
+  return cfg.dualTarget ? TARGETS : [TARGETS[0]];
+}
+
+function resetTargets() {
+  for (const t of TARGETS) {
+    t.y = t.baseY;
+    t.hold = 0;
+    t.locked = false;
+  }
+}
 function getLaserOrigin() {
   return {
     x: THEODOLITE.x + Math.cos(THEODOLITE.angle) * (THEODOLITE.barrelLength + 4),
@@ -921,23 +956,27 @@ function traceLaserPath() {
   let dirX = Math.cos(THEODOLITE.angle);
   let dirY = Math.sin(THEODOLITE.angle);
   let aligned = false;
+  let hitTargetId = null;
   let lastMirrorId = null;
+  const activeTargets = getActiveTargets();
 
   for (let bounce = 0; bounce <= LASER.maxBounces; bounce++) {
     let closest = null;
 
-    // Check target receiver beacon
-    const targetHit = rayCircleIntersect(
-      origin.x,
-      origin.y,
-      dirX,
-      dirY,
-      LASER.target.x,
-      LASER.target.y,
-      LASER.target.radius
-    );
-    if (targetHit) {
-      closest = { type: "target", ...targetHit };
+    // Check active target receiver beacons
+    for (const target of activeTargets) {
+      const targetHit = rayCircleIntersect(
+        origin.x,
+        origin.y,
+        dirX,
+        dirY,
+        target.x,
+        target.y,
+        target.radius
+      );
+      if (targetHit && (!closest || targetHit.t < closest.t)) {
+        closest = { type: "target", targetId: target.id, ...targetHit };
+      }
     }
 
     // Check mirror panels
@@ -978,6 +1017,7 @@ function traceLaserPath() {
 
     if (closest.type === "target") {
       aligned = true;
+      hitTargetId = closest.targetId;
       break;
     }
 
@@ -997,7 +1037,7 @@ function traceLaserPath() {
     lastMirrorId = m.id;
   }
 
-  return { segments, aligned, bounces: Math.max(0, segments.length - 1) };
+  return { segments, aligned, hitTargetId, bounces: Math.max(0, segments.length - 1) };
 }
 
 function drawMirrors() {
@@ -1056,37 +1096,77 @@ function drawMirrors() {
 }
 
 function drawLaserReceiver() {
-  const { x, y, radius } = LASER.target;
-  const hit = gameState.mode === "playing" && LASER.active && LASER.aligned;
+  const activeTargets = getActiveTargets();
+  const cfg = LEVELS[gameState.level] || LEVELS[1];
 
-  ctx.save();
-  // Outer receiver halo
-  const glow = ctx.createRadialGradient(x, y, 4, x, y, radius * 2.2);
-  if (hit) {
-    glow.addColorStop(0, "rgba(74, 222, 128, 0.9)");
-    glow.addColorStop(1, "rgba(34, 197, 94, 0)");
-  } else {
-    glow.addColorStop(0, "rgba(56, 189, 248, 0.55)");
-    glow.addColorStop(1, "rgba(56, 189, 248, 0)");
+  // Draw split-lane guide pathways in dual-target mode (Level 2)
+  if (cfg.dualTarget) {
+    ctx.save();
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.3)";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 8]);
+    for (const t of activeTargets) {
+      ctx.beginPath();
+      ctx.moveTo(TRAMWAY.midTower.x, TRAMWAY.midTower.topY - 8);
+      ctx.lineTo(t.x, t.y);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
   }
-  ctx.fillStyle = glow;
-  ctx.beginPath();
-  ctx.arc(x, y, radius * 2.2, 0, Math.PI * 2);
-  ctx.fill();
 
-  // Receiver ring
-  ctx.strokeStyle = hit ? "#4ade80" : "#38bdf8";
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  ctx.arc(x, y, radius, 0, Math.PI * 2);
-  ctx.stroke();
+  for (const t of activeTargets) {
+    const { x, y, radius, locked, id } = t;
+    const hit = locked || (gameState.mode === "playing" && LASER.active && LASER.aligned && Math.abs(LASER.target.y - y) < 200 && t.hold > 0);
 
-  // Inner beacon dot
-  ctx.fillStyle = hit ? "#bbf7d0" : "#e0f2fe";
-  ctx.beginPath();
-  ctx.arc(x, y, 5, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
+    ctx.save();
+    // Outer receiver halo
+    const glow = ctx.createRadialGradient(x, y, 4, x, y, radius * 2.2);
+    if (hit) {
+      glow.addColorStop(0, "rgba(74, 222, 128, 0.9)");
+      glow.addColorStop(1, "rgba(34, 197, 94, 0)");
+    } else {
+      glow.addColorStop(0, "rgba(56, 189, 248, 0.55)");
+      glow.addColorStop(1, "rgba(56, 189, 248, 0)");
+    }
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(x, y, radius * 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Receiver ring
+    ctx.strokeStyle = locked ? "#22c55e" : hit ? "#4ade80" : "#38bdf8";
+    ctx.lineWidth = locked ? 3.5 : 2.5;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Progress arc while locking
+    if (!locked && t.hold > 0) {
+      const pct = t.hold / cfg.holdRequired;
+      ctx.strokeStyle = "#fde047";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(x, y, radius + 5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct);
+      ctx.stroke();
+    }
+
+    // Inner beacon dot
+    ctx.fillStyle = hit ? "#bbf7d0" : "#e0f2fe";
+    ctx.beginPath();
+    ctx.arc(x, y, 5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Target label in dual-target mode
+    if (cfg.dualTarget) {
+      ctx.fillStyle = locked ? "#4ade80" : "#e2e8f0";
+      ctx.font = "700 11px system-ui, -apple-system, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(locked ? `${id} ✓` : id, x, y - radius - 8);
+    }
+
+    ctx.restore();
+  }
 }
 
 function drawLaserBeam() {
