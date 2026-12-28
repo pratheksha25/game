@@ -66,10 +66,24 @@ const LASER = {
   target: { x: 1070, y: 197, radius: 18 },
 };
 
+// Crosswind system state & drifting streak particles
+const WIND = {
+  strength: 0, // -1 (left/down gust) to +1 (right/up gust)
+  cableSway: 0, // dynamic sag offset applied to cables
+  baseTargetY: 197,
+};
+
+const WIND_STREAKS = Array.from({ length: 18 }, (_, i) => ({
+  x: (i * 83) % CANVAS_WIDTH,
+  y: 120 + ((i * 59) % 440),
+  len: 36 + (i % 4) * 18,
+  speed: 140 + (i % 5) * 45,
+}));
+
 // Rotating mirror panels suspended over the chasm (press 1/2 or click to toggle +45°)
 const MIRRORS = [
-  { id: 1, x: 520, y: 315, halfLength: 38, angle: -Math.PI / 4, targetAngle: -Math.PI / 4, hitFlash: 0 },
-  { id: 2, x: 785, y: 235, halfLength: 38, angle: Math.PI / 4, targetAngle: Math.PI / 4, hitFlash: 0 },
+  { id: 1, x: 520, y: 315, baseY: 315, halfLength: 38, angle: -Math.PI / 4, targetAngle: -Math.PI / 4, hitFlash: 0 },
+  { id: 2, x: 785, y: 235, baseY: 235, halfLength: 38, angle: Math.PI / 4, targetAngle: Math.PI / 4, hitFlash: 0 },
 ];
 
 const pointer = {
@@ -129,6 +143,26 @@ function update(dt) {
   // Animate haul cable & rotating sheaves
   gameState.cableOffset = (gameState.cableOffset + dt * 58) % 28;
   gameState.sheaveAngle += dt * 3.2;
+
+  // Crosswind gusts, cable sway, and suspended mirror/target drift
+  WIND.strength =
+    Math.sin(gameState.elapsedTime * 0.75) * 0.65 +
+    Math.sin(gameState.elapsedTime * 1.9 + 1.2) * 0.35;
+  WIND.cableSway = WIND.strength * 14;
+
+  for (const s of WIND_STREAKS) {
+    s.x += (WIND.strength * s.speed + (WIND.strength >= 0 ? 55 : -55)) * dt;
+    s.y += Math.sin(gameState.elapsedTime * 2 + s.x * 0.01) * 12 * dt;
+    if (s.x > gameState.width + 80) s.x = -80;
+    if (s.x < -80) s.x = gameState.width + 80;
+  }
+
+  // Adjust laser receiver & suspended mirrors slightly with cable sway
+  LASER.target.y = WIND.baseTargetY + WIND.cableSway * 0.55;
+  for (let i = 0; i < MIRRORS.length; i++) {
+    const m = MIRRORS[i];
+    m.y = m.baseY + WIND.cableSway * (i === 0 ? 0.6 : -0.45);
+  }
 
   // Keyboard fine-aiming for the theodolite
   if (gameState.mode === "playing") {
@@ -583,7 +617,7 @@ function getQuadraticPoint(p0, p1, p2, t) {
 
 function getTrackPoint(progress) {
   const anchors = getCableAnchors();
-  const sag = 30;
+  const sag = 30 + WIND.cableSway;
 
   if (progress <= 0.5) {
     const t = progress * 2;
@@ -627,23 +661,25 @@ function drawCableStructures() {
   drawSteelTower(rightTower.x, rightTower.topY, rightTower.baseY, 16, 44);
 
   const anchors = getCableAnchors();
+  const trackSag = 30 + WIND.cableSway;
+  const haulSag = 40 + WIND.cableSway * 1.15;
 
   // Upper track cables
-  drawCatenaryCable(anchors[0], anchors[1], 30, "#0f172a", 3.5);
-  drawCatenaryCable(anchors[1], anchors[2], 30, "#0f172a", 3.5);
+  drawCatenaryCable(anchors[0], anchors[1], trackSag, "#0f172a", 3.5);
+  drawCatenaryCable(anchors[1], anchors[2], trackSag, "#0f172a", 3.5);
 
   // Lower haul cables (animated dashed overlay shows movement)
   drawCatenaryCable(
     { x: anchors[0].x, y: anchors[0].y + 12 },
     { x: anchors[1].x, y: anchors[1].y + 12 },
-    40,
+    haulSag,
     "#334155",
     2.5
   );
   drawCatenaryCable(
     { x: anchors[0].x, y: anchors[0].y + 12 },
     { x: anchors[1].x, y: anchors[1].y + 12 },
-    40,
+    haulSag,
     "#94a3b8",
     1.5,
     true
@@ -652,14 +688,14 @@ function drawCableStructures() {
   drawCatenaryCable(
     { x: anchors[1].x, y: anchors[1].y + 12 },
     { x: anchors[2].x, y: anchors[2].y + 12 },
-    40,
+    haulSag,
     "#334155",
     2.5
   );
   drawCatenaryCable(
     { x: anchors[1].x, y: anchors[1].y + 12 },
     { x: anchors[2].x, y: anchors[2].y + 12 },
-    40,
+    haulSag,
     "#94a3b8",
     1.5,
     true
@@ -668,6 +704,45 @@ function drawCableStructures() {
   // Side anchor tie-downs into the platforms
   drawCatenaryCable({ x: 95, y: 410 }, anchors[0], 4, "#1e293b", 2.5);
   drawCatenaryCable(anchors[2], { x: 1185, y: 245 }, 4, "#1e293b", 2.5);
+}
+
+function drawCrosswind() {
+  const alpha = Math.min(0.45, Math.abs(WIND.strength) * 0.45);
+  if (alpha > 0.04) {
+    ctx.save();
+    ctx.strokeStyle = `rgba(226, 232, 240, ${alpha.toFixed(2)})`;
+    ctx.lineWidth = 1.5;
+    ctx.lineCap = "round";
+    for (const s of WIND_STREAKS) {
+      const dir = WIND.strength >= 0 ? 1 : -1;
+      ctx.beginPath();
+      ctx.moveTo(s.x, s.y);
+      ctx.lineTo(s.x + dir * s.len * (0.4 + Math.abs(WIND.strength)), s.y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Subtle wind indicator badge during active play
+  if (gameState.mode !== "playing") return;
+  const speedKts = Math.abs(WIND.strength * 24).toFixed(0);
+  const arrow = WIND.strength >= 0 ? "→" : "←";
+
+  ctx.save();
+  ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(14, 78, 128, 28, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = "#e2e8f0";
+  ctx.font = "600 12px system-ui, -apple-system, sans-serif";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(`Wind ${arrow} ${speedKts} kt`, 26, 92);
+  ctx.restore();
 }
 
 function drawGondola(gondola) {
@@ -1290,11 +1365,12 @@ function render() {
   drawDeepChasm();
   drawCliffTrees();
 
-  // 4. Platforms, cable structures, gondola cabins, and theodolite
+  // 4. Platforms, cable structures, gondola cabins, crosswind, and theodolite
   drawStationPlatform(TRAMWAY.leftStation, "BASE", false);
   drawStationPlatform(TRAMWAY.rightStation, "SUMMIT", true);
   drawCableStructures();
   drawGondolas();
+  drawCrosswind();
   drawTheodolite();
   drawAlignmentFeedback();
 }
