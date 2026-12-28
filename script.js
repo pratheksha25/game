@@ -35,6 +35,7 @@ const ui = {
   restartBtn: document.getElementById("restartBtn"),
   instructionsBtn: document.getElementById("instructionsBtn"),
   closeInstructionsBtn: document.getElementById("closeInstructionsBtn"),
+  controlsBar: document.getElementById("controlsBar"),
 };
 
 // Gondola cabins moving along the catenary route (0 = BASE, 1 = SUMMIT)
@@ -78,6 +79,7 @@ const pointer = {
 const keys = {
   aimUp: false,
   aimDown: false,
+  fine: false,
 };
 
 // Aerial tramway anchor points (left station -> mid tower -> right station)
@@ -128,7 +130,7 @@ function update(dt) {
 
   // Keyboard fine-aiming for the theodolite
   if (gameState.mode === "playing") {
-    const aimSpeed = 1.1; // rad/s
+    const aimSpeed = keys.fine ? 0.3 : 1.1; // rad/s (Shift for fine alignment)
     if (keys.aimUp) THEODOLITE.angle -= aimSpeed * dt;
     if (keys.aimDown) THEODOLITE.angle += aimSpeed * dt;
     THEODOLITE.angle = Math.max(THEODOLITE.minAngle, Math.min(THEODOLITE.maxAngle, THEODOLITE.angle));
@@ -204,6 +206,7 @@ function startGame() {
   ui.titleScreen.classList.add("hidden");
   ui.instructionsScreen.classList.add("hidden");
   ui.hud.classList.remove("hidden");
+  ui.controlsBar.classList.remove("hidden");
 }
 
 function restartGame() {
@@ -1154,7 +1157,9 @@ function handleCanvasClick(event) {
 }
 
 function handleKeyDown(event) {
-  if (event.key === "ArrowUp" || event.key === "w" || event.key === "W") {
+  if (event.key === "Shift") {
+    keys.fine = true;
+  } else if (event.key === "ArrowUp" || event.key === "w" || event.key === "W") {
     keys.aimUp = true;
     pointer.active = false;
   } else if (event.key === "ArrowDown" || event.key === "s" || event.key === "S") {
@@ -1164,6 +1169,8 @@ function handleKeyDown(event) {
     rotateMirror(MIRRORS[0]);
   } else if (event.key === "2" && gameState.mode === "playing") {
     rotateMirror(MIRRORS[1]);
+  } else if ((event.key === "r" || event.key === "R") && gameState.mode === "playing") {
+    restartGame();
   } else if (event.code === "Space" && gameState.mode === "playing") {
     event.preventDefault();
     LASER.active = !LASER.active;
@@ -1171,7 +1178,9 @@ function handleKeyDown(event) {
 }
 
 function handleKeyUp(event) {
-  if (event.key === "ArrowUp" || event.key === "w" || event.key === "W") {
+  if (event.key === "Shift") {
+    keys.fine = false;
+  } else if (event.key === "ArrowUp" || event.key === "w" || event.key === "W") {
     keys.aimUp = false;
   } else if (event.key === "ArrowDown" || event.key === "s" || event.key === "S") {
     keys.aimDown = false;
