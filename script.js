@@ -13,7 +13,16 @@ const gameState = {
   running: false,
   lastTime: 0,
   elapsedTime: 0,
+  cableOffset: 0,
+  sheaveAngle: 0,
+  cableSpeed: 0.14, // progress per second along the full route (0..1)
 };
+
+// Gondola cabins moving along the catenary route (0 = BASE, 1 = SUMMIT)
+const GONDOLAS = [
+  { progress: 0.18, direction: 1, color: "#dc2626", accent: "#fef2f2", swayPhase: 0 },
+  { progress: 0.72, direction: -1, color: "#0284c7", accent: "#e0f2fe", swayPhase: Math.PI },
+];
 
 // Aerial tramway anchor points (left station -> mid tower -> right station)
 const TRAMWAY = {
@@ -49,10 +58,27 @@ function configureCanvas() {
 function update(dt) {
   gameState.elapsedTime += dt;
 
+  // Drift clouds
   for (const cloud of CLOUDS) {
     cloud.x += cloud.speed * dt;
     if (cloud.x > gameState.width + 120) {
       cloud.x = -120;
+    }
+  }
+
+  // Animate haul cable & rotating sheaves
+  gameState.cableOffset = (gameState.cableOffset + dt * 58) % 28;
+  gameState.sheaveAngle += dt * 3.2;
+
+  // Move gondolas smoothly back and forth between BASE and SUMMIT
+  for (const g of GONDOLAS) {
+    g.progress += g.direction * gameState.cableSpeed * dt;
+    if (g.progress >= 1) {
+      g.progress = 1;
+      g.direction = -1;
+    } else if (g.progress <= 0) {
+      g.progress = 0;
+      g.direction = 1;
     }
   }
 }
@@ -294,18 +320,46 @@ function drawSteelTower(x, topY, baseY, topWidth, baseWidth) {
     ctx.stroke();
   }
 
-  // Cross-arm & pulley wheels
+  // Cross-arm & rotating cable-sheave pulleys
   ctx.fillStyle = "#1e293b";
   ctx.fillRect(x - 36, topY - 10, 72, 12);
 
-  ctx.fillStyle = "#cbd5e1";
-  ctx.strokeStyle = "#0f172a";
-  ctx.lineWidth = 2;
   for (const offset of [-26, 26]) {
+    const px = x + offset;
+    const py = topY - 4;
+    const radius = 9;
+
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(gameState.sheaveAngle);
+
+    // Outer wheel rim
+    ctx.fillStyle = "#cbd5e1";
+    ctx.strokeStyle = "#0f172a";
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(x + offset, topY - 4, 8, 0, Math.PI * 2);
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+
+    // Rotating spokes
+    ctx.strokeStyle = "#334155";
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * -radius, Math.sin(a) * -radius);
+      ctx.lineTo(Math.cos(a) * radius, Math.sin(a) * radius);
+      ctx.stroke();
+    }
+
+    // Center hub
+    ctx.fillStyle = "#0f172a";
+    ctx.beginPath();
+    ctx.arc(0, 0, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
   }
 
   ctx.restore();
@@ -364,16 +418,58 @@ function drawStationPlatform(station, label, isRight) {
   ctx.fillText(label, shelterX + shelterW / 2, shelterY + 48);
 }
 
-function drawCatenaryCable(p1, p2, sag, color, width) {
+function getCableAnchors() {
+  const { leftTower, midTower, rightTower } = TRAMWAY;
+  return [
+    { x: leftTower.x, y: leftTower.topY - 8 },
+    { x: midTower.x, y: midTower.topY - 8 },
+    { x: rightTower.x, y: rightTower.topY - 8 },
+  ];
+}
+
+function getQuadraticPoint(p0, p1, p2, t) {
+  const inv = 1 - t;
+  return {
+    x: inv * inv * p0.x + 2 * inv * t * p1.x + t * t * p2.x,
+    y: inv * inv * p0.y + 2 * inv * t * p1.y + t * t * p2.y,
+  };
+}
+
+function getTrackPoint(progress) {
+  const anchors = getCableAnchors();
+  const sag = 30;
+
+  if (progress <= 0.5) {
+    const t = progress * 2;
+    const p0 = anchors[0];
+    const p2 = anchors[1];
+    const p1 = { x: (p0.x + p2.x) / 2, y: (p0.y + p2.y) / 2 + sag };
+    return getQuadraticPoint(p0, p1, p2, t);
+  }
+
+  const t = (progress - 0.5) * 2;
+  const p0 = anchors[1];
+  const p2 = anchors[2];
+  const p1 = { x: (p0.x + p2.x) / 2, y: (p0.y + p2.y) / 2 + sag };
+  return getQuadraticPoint(p0, p1, p2, t);
+}
+
+function drawCatenaryCable(p1, p2, sag, color, width, dashed = false) {
   const midX = (p1.x + p2.x) / 2;
   const midY = (p1.y + p2.y) / 2 + sag;
 
+  ctx.save();
   ctx.strokeStyle = color;
   ctx.lineWidth = width;
+  if (dashed) {
+    ctx.setLineDash([12, 16]);
+    ctx.lineDashOffset = -gameState.cableOffset;
+  }
   ctx.beginPath();
   ctx.moveTo(p1.x, p1.y);
   ctx.quadraticCurveTo(midX, midY, p2.x, p2.y);
   ctx.stroke();
+  ctx.restore();
 }
 
 function drawCableStructures() {
@@ -384,36 +480,112 @@ function drawCableStructures() {
   drawSteelTower(midTower.x, midTower.topY, midTower.baseY, 20, 96);
   drawSteelTower(rightTower.x, rightTower.topY, rightTower.baseY, 16, 44);
 
-  // Anchor stations into tower tops (upper track cable + lower haul cable)
-  const anchors = [
-    { x: leftTower.x, y: leftTower.topY - 8 },
-    { x: midTower.x, y: midTower.topY - 8 },
-    { x: rightTower.x, y: rightTower.topY - 8 },
-  ];
+  const anchors = getCableAnchors();
 
   // Upper track cables
   drawCatenaryCable(anchors[0], anchors[1], 30, "#0f172a", 3.5);
   drawCatenaryCable(anchors[1], anchors[2], 30, "#0f172a", 3.5);
 
-  // Lower haul cables
+  // Lower haul cables (animated dashed overlay shows movement)
   drawCatenaryCable(
     { x: anchors[0].x, y: anchors[0].y + 12 },
     { x: anchors[1].x, y: anchors[1].y + 12 },
     40,
     "#334155",
-    2
+    2.5
   );
+  drawCatenaryCable(
+    { x: anchors[0].x, y: anchors[0].y + 12 },
+    { x: anchors[1].x, y: anchors[1].y + 12 },
+    40,
+    "#94a3b8",
+    1.5,
+    true
+  );
+
   drawCatenaryCable(
     { x: anchors[1].x, y: anchors[1].y + 12 },
     { x: anchors[2].x, y: anchors[2].y + 12 },
     40,
     "#334155",
-    2
+    2.5
+  );
+  drawCatenaryCable(
+    { x: anchors[1].x, y: anchors[1].y + 12 },
+    { x: anchors[2].x, y: anchors[2].y + 12 },
+    40,
+    "#94a3b8",
+    1.5,
+    true
   );
 
   // Side anchor tie-downs into the platforms
   drawCatenaryCable({ x: 95, y: 410 }, anchors[0], 4, "#1e293b", 2.5);
   drawCatenaryCable(anchors[2], { x: 1185, y: 245 }, 4, "#1e293b", 2.5);
+}
+
+function drawGondola(gondola) {
+  const pos = getTrackPoint(gondola.progress);
+  const sway = Math.sin(gameState.elapsedTime * 2.2 + gondola.swayPhase) * 0.055;
+
+  ctx.save();
+  ctx.translate(pos.x, pos.y);
+
+  // Pulley carriage & grip clamped to the track cable
+  ctx.fillStyle = "#1e293b";
+  ctx.fillRect(-16, -6, 32, 9);
+  ctx.fillStyle = "#cbd5e1";
+  for (const wx of [-9, 9]) {
+    ctx.beginPath();
+    ctx.arc(wx, -1, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Swing hanger & cabin from carriage pivot
+  ctx.rotate(sway);
+
+  // Hanger arm
+  ctx.strokeStyle = "#334155";
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(0, 2);
+  ctx.lineTo(0, 32);
+  ctx.stroke();
+
+  // Cabin body
+  const w = 52;
+  const h = 38;
+  const top = 32;
+
+  ctx.fillStyle = gondola.color;
+  ctx.strokeStyle = "#0f172a";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(-w / 2, top, w, h, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  // Cabin trim stripe
+  ctx.fillStyle = gondola.accent;
+  ctx.fillRect(-w / 2 + 2, top + h - 10, w - 4, 4);
+
+  // Windows
+  ctx.fillStyle = "#bae6fd";
+  ctx.fillRect(-w / 2 + 6, top + 6, 17, 15);
+  ctx.fillRect(w / 2 - 23, top + 6, 17, 15);
+
+  // Subtle glass reflection
+  ctx.fillStyle = "rgba(255, 255, 255, 0.45)";
+  ctx.fillRect(-w / 2 + 8, top + 8, 4, 11);
+  ctx.fillRect(w / 2 - 21, top + 8, 4, 11);
+
+  ctx.restore();
+}
+
+function drawGondolas() {
+  for (const g of GONDOLAS) {
+    drawGondola(g);
+  }
 }
 
 /**
@@ -466,10 +638,11 @@ function render() {
   drawDeepChasm();
   drawCliffTrees();
 
-  // 4. Platforms & cable structures
+  // 4. Platforms, cable structures, and gondola cabins
   drawStationPlatform(TRAMWAY.leftStation, "BASE", false);
   drawStationPlatform(TRAMWAY.rightStation, "SUMMIT", true);
   drawCableStructures();
+  drawGondolas();
 }
 
 /**
