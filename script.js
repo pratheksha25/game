@@ -16,10 +16,11 @@ const LEVELS = {
   },
   2: {
     name: "Crosswind Challenge",
-    windScale: 0.8,
-    holdRequired: 1.4, // per target
+    windScale: 1.0,
+    holdRequired: 1.6, // per target
+    timeLimit: 60, // seconds countdown
     dualTarget: true,
-    guideHint: "Split-lane active: align and lock both target A (upper) and target B (lower).",
+    guideHint: "Split-lane active: lock both Target A and Target B before time runs out!",
   },
 };
 
@@ -265,9 +266,14 @@ function update(dt) {
     }
   }
 
-  // Update active level timer & HUD progress
+  // Update active level timer & check countdown limit
   if (gameState.mode === "playing") {
+    const cfg = LEVELS[gameState.level] || LEVELS[1];
     gameState.levelTimer += dt;
+    if (cfg.timeLimit && gameState.levelTimer >= cfg.timeLimit) {
+      gameState.levelTimer = cfg.timeLimit;
+      failLevel();
+    }
     updateHud();
   }
 }
@@ -279,8 +285,16 @@ function formatTime(totalSeconds) {
 }
 
 function updateHud() {
+  const cfg = LEVELS[gameState.level] || LEVELS[1];
   ui.level.textContent = String(gameState.level);
-  ui.timer.textContent = formatTime(gameState.levelTimer);
+  if (cfg.timeLimit) {
+    const remaining = Math.max(0, cfg.timeLimit - gameState.levelTimer);
+    ui.timer.textContent = formatTime(remaining);
+    ui.timer.style.color = remaining <= 15 ? "#f87171" : "#f8fafc";
+  } else {
+    ui.timer.textContent = formatTime(gameState.levelTimer);
+    ui.timer.style.color = "#f8fafc";
+  }
   ui.progressText.textContent = `${gameState.progress}%`;
   ui.progressBar.style.width = `${gameState.progress}%`;
 }
@@ -347,6 +361,15 @@ function completeLevel() {
   ui.victoryScreen.classList.remove("hidden");
 }
 
+function failLevel() {
+  gameState.mode = "complete";
+  updateHud();
+  ui.victoryTitle.textContent = `Time Up — Level ${gameState.level}`;
+  ui.victoryStats.textContent = "The crosswind storm closed the crossing. Try again!";
+  ui.nextLevelBtn.classList.add("hidden");
+  ui.victoryScreen.classList.remove("hidden");
+}
+
 function showInstructions() {
   ui.titleScreen.classList.add("hidden");
   ui.instructionsScreen.classList.remove("hidden");
@@ -363,10 +386,18 @@ function drawSky() {
   const { width, height } = gameState;
 
   const sky = ctx.createLinearGradient(0, 0, 0, height);
-  sky.addColorStop(0, "#102a43");
-  sky.addColorStop(0.32, "#2b6cb0");
-  sky.addColorStop(0.62, "#7cc4fa");
-  sky.addColorStop(1, "#e6f4ff");
+  if (gameState.level >= 2) {
+    // Dramatic storm-dusk alpine palette for Level 2
+    sky.addColorStop(0, "#0b132b");
+    sky.addColorStop(0.38, "#1c2541");
+    sky.addColorStop(0.7, "#3a506b");
+    sky.addColorStop(1, "#6b819e");
+  } else {
+    sky.addColorStop(0, "#102a43");
+    sky.addColorStop(0.32, "#2b6cb0");
+    sky.addColorStop(0.62, "#7cc4fa");
+    sky.addColorStop(1, "#e6f4ff");
+  }
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, width, height);
 
